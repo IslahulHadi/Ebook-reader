@@ -1,0 +1,221 @@
+@import 'tailwindcss';
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-soft: var(--soft);
+  --color-ink: var(--ink);
+  --color-ink-fg: var(--ink-fg);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+}
+
+[data-theme='sepia'] {
+  --bg: #f7f1e3;
+  --fg: #2b2418;
+  --muted: #6f6450;
+  --panel: #fffbf2;
+  --line: #e2d7bf;
+  --soft: #efe6d1;
+  --accent: #9a3412;
+  --accent-fg: #ffffff;
+  --ink: #2b2418;
+  --ink-fg: #fffbf2;
+  --brand: #c2410c;
+  --brand-soft: #f6e0cc;
+  --new-bg: rgba(37, 99, 235, 0.14);
+  --learn-bg: rgba(234, 179, 8, 0.42);
+  --active-bg: rgba(22, 163, 74, 0.32);
+  --phrase-line: #c2410c;
+  color-scheme: light;
+}
+
+:root,
+[data-theme='light'] {
+  --bg: #ffffff;
+  --fg: #111111;
+  --muted: #6b6b6f;
+  --panel: #ffffff;
+  --line: #ececee;
+  --soft: #f4f4f5;
+  --accent: #e0457b;
+  --accent-fg: #ffffff;
+  --ink: #111111;
+  --ink-fg: #ffffff;
+  --brand: #e0457b;
+  --brand-soft: #fde7ef;
+  --new-bg: rgba(37, 99, 235, 0.12);
+  --learn-bg: rgba(234, 179, 8, 0.38);
+  --active-bg: rgba(224, 69, 123, 0.22);
+  --phrase-line: #e0457b;
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --bg: #16181d;
+  --fg: #e6e3dc;
+  --muted: #9da3ad;
+  --panel: #1e2128;
+  --line: #31353e;
+  --soft: #262a32;
+  --accent: #f472a1;
+  --accent-fg: #16181d;
+  --ink: #f3f1ec;
+  --ink-fg: #16181d;
+  --brand: #f472a1;
+  --brand-soft: #3a2430;
+  --new-bg: rgba(96, 165, 250, 0.2);
+  --learn-bg: rgba(250, 204, 21, 0.3);
+  --active-bg: rgba(74, 222, 128, 0.3);
+  --phrase-line: #fb923c;
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+body {
+  font-family: Inter, system-ui, 'Segoe UI Variable Text', 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* Horizontal shelves scroll without a visible bar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+/* Fade the hero cover collage into the page. */
+.fade-bottom {
+  mask-image: linear-gradient(to bottom, #000 45%, transparent 100%), linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+  mask-composite: intersect;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Word status colours. Learning words also get an underline so colour is not the only cue. */
+::highlight(w-new) {
+  background-color: var(--new-bg);
+}
+::highlight(w-learning) {
+  background-color: var(--learn-bg);
+  text-decoration: underline dotted;
+}
+::highlight(p-learning) {
+  text-decoration: underline wavy var(--phrase-line);
+}
+::highlight(w-active) {
+  background-color: var(--active-bg);
+}
+
+/* Book text: the publisher's CSS is discarded, so the reader sets its own typography. */
+.book-content {
+  font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', serif;
+  overflow-wrap: break-word;
+  hyphens: manual;
+  cursor: text;
+}
+.book-content p,
+.book-content div:not(:has(*)) {
+  margin: 0 0 0.9em;
+}
+.book-content h1,
+.book-content h2,
+.book-content h3,
+.book-content h4,
+.book-content h5,
+.book-content h6 {
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 1.4em 0 0.6em;
+}
+.book-content h1 {
+  font-size: 1.7em;
+}
+.book-content h2 {
+  font-size: 1.4em;
+}
+.book-content h3 {
+  font-size: 1.2em;
+}
+.book-content blockquote {
+  margin: 1em 0;
+  padding-left: 1em;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+.book-content ul,
+.book-content ol {
+  margin: 0 0 1em;
+  padding-left: 1.6em;
+}
+.book-content ul {
+  list-style: disc;
+}
+.book-content ol {
+  list-style: decimal;
+}
+.book-content img {
+  display: block;
+  max-width: 100%;
+  max-height: 80vh;
+  height: auto;
+  margin: 1em auto;
+}
+.book-content table {
+  border-collapse: collapse;
+  margin: 1em 0;
+}
+.book-content td,
+.book-content th {
+  border: 1px solid var(--line);
+  padding: 0.3em 0.5em;
+}
+.book-content hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 2em 0;
+}
+.book-content sup,
+.book-content sub {
+  font-size: 0.7em;
+}
+.book-content em,
+.book-content i,
+.book-content cite {
+  font-style: italic;
+}
+.book-content strong,
+.book-content b {
+  font-weight: 700;
+}
+.book-content [data-href],
+.book-content [data-ext] {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.book-content pre {
+  white-space: pre-wrap;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.85em;
+}

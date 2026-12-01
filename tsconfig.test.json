@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["vite/client", "vite-plugin-pwa/react", "node"]
+  },
+  "include": ["src/**/*.d.ts", "tests/unit", "tests/browser", "tests/fixtures"]
+}
