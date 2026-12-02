@@ -31,9 +31,10 @@ function Highlighted({ sentence, start, end }: { sentence: string; start: number
   );
 }
 
-function Failure({ outcome }: { outcome: Outcome<unknown> }) {
+function Failure({ outcome, notFound }: { outcome: Outcome<unknown>; notFound?: string }) {
   if (outcome.ok || outcome.reason === 'aborted') return null;
-  return <p className="text-sm text-muted">{failMessage(outcome.reason, outcome.detail)}</p>;
+  const text = outcome.reason === 'notFound' && notFound ? notFound : failMessage(outcome.reason, outcome.detail);
+  return <p className="text-sm text-muted">{text}</p>;
 }
 
 function useAsync<T>(run: ((signal: AbortSignal) => Promise<T>) | null, deps: unknown[]): Loadable<T> {
@@ -406,7 +407,7 @@ export function LookupPanel({ target, bookId, bookTitle, chapterExamples, onClos
                 </li>
               ))}
           </ul>
-          {tatoeba.state === 'done' && !tatoeba.value.ok && <Failure outcome={tatoeba.value} />}
+          {tatoeba.state === 'done' && !tatoeba.value.ok && <Failure outcome={tatoeba.value} notFound="Tatoeba belum punya contoh kalimat untuk ini." />}
           {tatoeba.state === 'idle' && (
             <Button className="mt-2" onClick={() => setWantTatoeba(true)}>
               Cari contoh lain (Tatoeba)

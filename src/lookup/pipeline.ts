@@ -80,11 +80,12 @@ export async function translate(text: string, signal: AbortSignal | undefined, e
 }
 
 export async function onlineExamples(query: string, forms: string[], signal?: AbortSignal): Promise<Outcome<ExampleSentence[]>> {
-  const key = `tatoeba|${query.toLowerCase()}`;
+  // "v2": results cached by the old stemmed search (often wrongly "not found") are ignored.
+  const key = `tatoeba-v2|${query.toLowerCase()}`;
   const cached = await cacheGet<ExampleSentence[]>(key);
   if (cached?.status === 'ok') return { ok: true, data: cached.data, source: { name: 'Tatoeba', url: 'https://tatoeba.org', license: 'CC BY 2.0 FR' } };
   if (cached?.status === 'notFound') return { ok: false, reason: 'notFound' };
-  const r = await tatoebaExamples(query, forms, signal);
+  const r = await tatoebaExamples([query, ...forms], signal);
   if (r.ok) await cachePut(key, { status: 'ok', data: r.data });
   else if (r.reason === 'notFound') await cachePut(key, { status: 'notFound' });
   return r;

@@ -5,7 +5,7 @@ import { getJson, resetPauses } from '../../src/lookup/http';
 import { parseDictionaryApi } from '../../src/lookup/providers/dictionaryApi';
 import { parseWiktionary } from '../../src/lookup/providers/wiktionary';
 import { chunkForMyMemory, cleanTranslation, parseMyMemory } from '../../src/lookup/providers/myMemory';
-import { parseTatoeba } from '../../src/lookup/providers/tatoeba';
+import { parseTatoeba, tatoebaQuery } from '../../src/lookup/providers/tatoeba';
 import { lookupDefinition, translate } from '../../src/lookup/pipeline';
 import { failMessage, worstReason } from '../../src/lookup/types';
 
@@ -103,6 +103,14 @@ describe('parsers', () => {
       ['give up', 'gave up'],
     );
     expect(list.map((s) => s.en)).toEqual(['Never give up on your dreams.', 'She gave up smoking last year.']);
+  });
+
+  it('asks Tatoeba for the exact word forms, not stemmed matches', () => {
+    expect(tatoebaQuery(['impression', 'Impression', 'impressions'])).toBe('=impression | =impressions');
+    expect(tatoebaQuery(['give up', 'gave up'])).toBe('"give up" | "gave up"');
+    expect(tatoebaQuery(['well-known', "don't"])).toBe('"well-known" | "don\'t"');
+    // Search operators in a form cannot change the query.
+    expect(tatoebaQuery(['run" | =x', '', '  '])).toBe('"run x"');
   });
 });
 

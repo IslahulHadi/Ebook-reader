@@ -31,8 +31,24 @@ export function parseTatoeba(json: unknown, forms: string[]): ExampleSentence[] 
   return out;
 }
 
-export async function tatoebaExamples(query: string, forms: string[], signal?: AbortSignal): Promise<Outcome<ExampleSentence[]>> {
-  const params = new URLSearchParams({ lang: 'eng', q: query, sort: 'relevance', limit: '30' });
+/**
+ * Tatoeba's search is stemmed: a plain "impression" mostly returns "Impressive!" and "Dress to impress.".
+ * `=word` asks for that exact word; phrases and words with hyphens or apostrophes go in quotes.
+ * Search operators are stripped so a form cannot change the query.
+ */
+export function tatoebaQuery(forms: string[]): string {
+  const clean = forms.map((f) => f.toLowerCase().replace(/[^\p{L}\p{N}'’ -]+/gu, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return [...new Set(clean)]
+    .slice(0, 6)
+    .map((f) => (/^[\p{L}\p{N}]+$/u.test(f) ? `=${f}` : `"${f}"`))
+    .join(' | ');
+}
+
+export async function tatoebaExamples(forms: string[], signal?: AbortSignal): Promise<Outcome<ExampleSentence[]>> {
+  const q = tatoebaQuery(forms);
+  if (!q) return { ok: false, reason: 'notFound' };
+  // 5–25 words: long enough to show the word in use, short enough to read at a glance.
+  const params = new URLSearchParams({ lang: 'eng', q, sort: 'relevance', word_count: '5-25', limit: '40' });
   const r = await getJson('tatoeba', `https://api.tatoeba.org/unstable/sentences?${params}`, signal, 8000);
   if (!r.ok) return r;
   const list = parseTatoeba(r.json, forms);
