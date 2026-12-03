@@ -193,6 +193,103 @@ test('shows a clear message when the dictionary fails, and keeps the reading pos
   expect(h.external).toEqual([]);
 });
 
+test('arrow keys turn the page, then move to the next or previous part', async ({ page }, info) => {
+  const h = await setup(page);
+  const para = (c: string) => Array.from({ length: 80 }, (_, i) => `<p>${c} paragraph ${i}: the old man walked along the river and thought about his life.</p>`).join('');
+  const file = info.outputPath('two.epub');
+  await writeFile(file, buildEpub({ title: 'Two Parts', chapters: [{ id: 'c1', title: 'One', body: para('First') }, { id: 'c2', title: 'Two', body: para('Second') }] }));
+  await importBook(page, file);
+  const y = () => page.evaluate(() => Math.round(window.scrollY));
+  const max = () => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  const content = page.getByTestId('book-content');
+
+  // One screen at a time, keeping a little overlap.
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(y).toBeGreaterThan(400);
+  const step = await y();
+  expect(step).toBeLessThan(page.viewportSize()!.height);
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(y).toBe(0);
+
+  // At the end of a part, the next part opens at its start.
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
+  await expect.poll(async () => (await y()) >= (await max()) - 2).toBe(true);
+  await page.keyboard.press('ArrowRight');
+  await expect(content).toContainText('Second paragraph 0');
+  await expect.poll(y).toBe(0);
+
+  // At the start of a part, the previous part opens at its end.
+  await page.keyboard.press('ArrowLeft');
+  await expect(content).toContainText('First paragraph 79');
+  await expect.poll(async () => (await y()) >= (await max()) - 2).toBe(true);
+
+  // Arrows inside a text field move the cursor, not the page.
+  await clickWord(page, 'river', 70);
+  const before = await y();
+  await page.getByTestId('meaning-input').focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(400);
+  expect(await y()).toBe(before);
+  // The mock dictionary has no entry for "river": its 404 is expected.
+  expect(h.errors.filter((e) => !e.includes("404"))).toEqual([]);
+});
+
+test('on a phone the word panel opens over the lower half and can be pulled up', async ({ page }, info) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const h = await setup(page);
+  const file = info.outputPath('phone.epub');
+  const long = Array.from({ length: 60 }, (_, i) => `<p>Paragraph ${i}: the old man walked along the river and thought about his life.</p>`).join('');
+  await writeFile(file, buildEpub({ title: 'Phone Book', chapters: [{ id: 'c1', title: 'One', body: long }] }));
+  await importBook(page, file);
+
+  // A word low on the screen: after the tap it sits above the sheet.
+  const word = await page.evaluate(() => {
+    const root = document.querySelector('[data-testid="book-content"]')!;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
+      const i = t.data.indexOf('river');
+      if (i < 0) continue;
+      const r = document.createRange();
+      r.setStart(t, i);
+      r.setEnd(t, i + 5);
+      const b = r.getBoundingClientRect();
+      if (b.top > 600 && b.bottom < 780) return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    }
+    throw new Error('no word low on the screen');
+  });
+  await page.mouse.click(word.x, word.y);
+  const panel = page.getByTestId('lookup-panel');
+  await expect(page.getByTestId('lookup-surface')).toHaveText('river');
+  const box = async () => (await panel.boundingBox())!;
+  await expect.poll(async () => Math.round((await box()).y)).toBe(406);
+  const activeTop = () =>
+    page.evaluate(() => {
+      const r = [...CSS.highlights.get('w-active')!][0];
+      const live = document.createRange();
+      live.setStart(r.startContainer, r.startOffset);
+      live.setEnd(r.endContainer, r.endOffset);
+      return live.getBoundingClientRect().bottom;
+    });
+  await expect.poll(activeTop).toBeLessThan(406 - 16);
+
+  // Tap the handle: full height, just below the toolbar. Tap again: back to half.
+  await page.getByRole('button', { name: 'Besarkan panel' }).click();
+  await expect.poll(async () => Math.round((await box()).y)).toBe(56);
+  await page.getByRole('button', { name: 'Kecilkan panel' }).click();
+  await expect.poll(async () => Math.round((await box()).y)).toBe(406);
+
+  // Swipe the handle down: the sheet closes.
+  const handle = await page.getByRole('button', { name: 'Besarkan panel' }).boundingBox();
+  await page.mouse.move(handle!.x + 10, handle!.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(handle!.x + 10, handle!.y + 60, { steps: 4 });
+  await page.mouse.move(handle!.x + 10, handle!.y + 160, { steps: 4 });
+  await page.mouse.up();
+  await expect(panel).toHaveCount(0);
+  // The mock dictionary has no entry for "river": its 404 is expected.
+  expect(h.errors.filter((e) => !e.includes("404"))).toEqual([]);
+});
+
 test('a hostile book cannot run code or reach the network', async ({ page }, info) => {
   const h = await setup(page);
   const file = info.outputPath('hostile.epub');

@@ -84,7 +84,11 @@ export function LookupPanel({ target, bookId, bookTitle, chapterExamples, onClos
   const [wantTatoeba, setWantTatoeba] = useState(false);
   const [aiRequest, setAiRequest] = useState(0);
   const [showAllSenses, setShowAllSenses] = useState(false);
-  const panelRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Phones: the sheet opens at half height; pull it up (or tap the handle) for the full height.
+  const [expanded, setExpanded] = useState(false);
+  const [dragY, setDragY] = useState(0);
+  const dragStart = useRef<number | null>(null);
 
   // Reset per target.
   useEffect(() => {
@@ -95,6 +99,7 @@ export function LookupPanel({ target, bookId, bookTitle, chapterExamples, onClos
     setWantTatoeba(false);
     setAiRequest(0);
     setShowAllSenses(false);
+    setExpanded(false);
     panelRef.current?.scrollTo({ top: 0 });
     // Translate the sentence automatically when it is free (on-device translator).
     localTranslatorStatus().then((s) => {
@@ -185,13 +190,69 @@ export function LookupPanel({ target, bookId, bookTitle, chapterExamples, onClos
 
   const status = term?.status ?? 'new';
 
+  // Drag the handle: up opens the sheet fully, down shrinks it to half and then closes it; a tap toggles.
+  function onHandleDown(e: React.PointerEvent) {
+    dragStart.current = e.clientY;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // The pointer is already gone; the drag still works while the finger stays on the handle.
+    }
+  }
+  function onHandleMove(e: React.PointerEvent) {
+    if (dragStart.current === null) return;
+    // Follow the finger downwards; upwards only a little, as a hint.
+    const dy = e.clientY - dragStart.current;
+    setDragY(dy > 0 ? dy : Math.max(dy, -40) / 2);
+  }
+  function onHandleUp(e: React.PointerEvent) {
+    if (dragStart.current === null) return;
+    const dy = e.clientY - dragStart.current;
+    dragStart.current = null;
+    setDragY(0);
+    if (Math.abs(dy) < 6) setExpanded((x) => !x);
+    else if (dy < -40) setExpanded(true);
+    else if (dy > 80) {
+      if (expanded) setExpanded(false);
+      else onClose();
+    }
+  }
+
   return (
     <aside
-      ref={panelRef}
       aria-label="Arti kata"
       data-testid="lookup-panel"
-      className="fixed top-12 right-0 bottom-0 z-30 w-full overflow-y-auto border-l border-line bg-panel p-4 shadow-xl sm:w-[400px]"
+      data-expanded={expanded}
+      style={dragY ? { transform: `translateY(${dragY}px)`, transition: 'none' } : undefined}
+      className={`lookup-sheet fixed inset-x-0 bottom-0 z-40 flex flex-col rounded-t-3xl border-t border-line bg-panel shadow-[0_-8px_30px_rgba(0,0,0,0.12)] transition-[height,transform] duration-200 ease-out ${
+        expanded ? 'h-[calc(100dvh-3.5rem)]' : 'h-[50dvh]'
+      } sm:top-12 sm:left-auto sm:z-30 sm:h-auto sm:w-[400px] sm:rounded-none sm:border-t-0 sm:border-l sm:shadow-xl`}
     >
+      <div
+        className="flex shrink-0 cursor-grab touch-none justify-center pt-2.5 pb-1.5 sm:hidden"
+        onPointerDown={onHandleDown}
+        onPointerMove={onHandleMove}
+        onPointerUp={onHandleUp}
+        onPointerCancel={() => {
+          dragStart.current = null;
+          setDragY(0);
+        }}
+      >
+        <button
+          type="button"
+          aria-label={expanded ? 'Kecilkan panel' : 'Besarkan panel'}
+          aria-expanded={expanded}
+          onClick={(e) => e.preventDefault()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setExpanded((x) => !x);
+            }
+          }}
+          className="h-1.5 w-11 rounded-full bg-line"
+        />
+      </div>
+      <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-4">
       <div className="mb-3 flex items-start gap-2">
         <div className="min-w-0 flex-1">
           {isPassage ? (
@@ -480,6 +541,7 @@ export function LookupPanel({ target, bookId, bookTitle, chapterExamples, onClos
           </div>
         )}
       </section>
+      </div>
     </aside>
   );
 }

@@ -219,3 +219,15 @@ button:disabled {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 0.85em;
 }
+
+/* Phones: the lookup sheet slides up from the bottom when it opens. */
+@media (max-width: 639px) and (prefers-reduced-motion: no-preference) {
+  .lookup-sheet {
+    animation: sheet-up 0.22s ease-out;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}

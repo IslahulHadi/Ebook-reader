@@ -24,6 +24,23 @@ interface PendingScroll {
   blockIndex?: number;
   charOffset?: number;
   fragment?: string;
+  /** Open at the end of the part (going back with the left arrow). */
+  end?: boolean;
+}
+
+/** Phones show the lookup panel as a sheet over the lower half of the screen. */
+const PHONE_QUERY = '(max-width: 639px)';
+
+function isTyping(el: EventTarget | null) {
+  const e = el as HTMLElement | null;
+  return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT' || e.isContentEditable);
+}
+
+/** Bottom of the readable area: the top of the lookup sheet on phones, else the window bottom. */
+function visibleBottom() {
+  const panel = document.querySelector('[data-testid="lookup-panel"]');
+  const r = panel?.getBoundingClientRect();
+  return r && r.left < 1 && r.top > TOOLBAR_HEIGHT ? r.top : window.innerHeight;
 }
 
 export function ReaderScreen({ bookId }: { bookId: string }) {
@@ -102,9 +119,15 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
     setChapterVersion((v) => v + 1);
 
     // Scroll to the saved position, a link target, or the top.
+    // Done right away (reading a position forces layout): waiting for the next frame could take a second
+    // while the book is still loading, and the late jump would undo a page turn or a tap made meanwhile.
     const pending = pendingScroll.current;
     pendingScroll.current = null;
-    requestAnimationFrame(() => {
+    (() => {
+      if (pending?.end) {
+        window.scrollTo({ top: document.documentElement.scrollHeight });
+        return;
+      }
       if (pending?.fragment) {
         const el = container.querySelector(`[data-eid="${CSS.escape(pending.fragment)}"]`);
         if (el) {
@@ -122,7 +145,7 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
         }
       }
       window.scrollTo({ top: 0 });
-    });
+    })();
 
     return () => {
       highlighterRef.current?.destroy();
@@ -145,6 +168,19 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
     if (!target) hl.setActive(null);
     else hl.setActive(index.blocks[target.blockIndex] ?? null, target.start, target.end);
   }, [target, chapterVersion]);
+
+  // Phones: keep the word in the upper half, above the sheet, so it can be read together with its meaning.
+  useEffect(() => {
+    const index = indexRef.current;
+    const block = target && index?.blocks[target.blockIndex];
+    if (!block || !window.matchMedia(PHONE_QUERY).matches) return;
+    const rect = index.liveRange(block, target.start, target.end)?.getBoundingClientRect();
+    if (!rect) return;
+    const sheetTop = window.innerHeight / 2;
+    if (rect.top >= TOOLBAR_HEIGHT + 8 && rect.bottom <= sheetTop - 16) return;
+    const wanted = TOOLBAR_HEIGHT + (sheetTop - TOOLBAR_HEIGHT) * 0.4;
+    window.scrollBy({ top: rect.top - wanted, behavior: 'smooth' });
+  }, [target]);
 
   // Save the reading position (block + character offset at the top of the screen).
   useEffect(() => {
@@ -207,6 +243,30 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
     },
     [book, spineIndex, goToChapter],
   );
+
+  // Arrow keys turn the page: one screen at a time, then on to the next (or previous) part.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented || isTyping(e.target)) return;
+      const book = bookRef.current;
+      if (!book || spineIndex === null) return;
+      e.preventDefault();
+      // Keep two lines from the previous screen so the reader does not lose their place.
+      const step = Math.max(120, visibleBottom() - TOOLBAR_HEIGHT - 2.2 * settingsRef.current.fontSize * settingsRef.current.lineHeight);
+      const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      if (e.key === 'ArrowRight') {
+        if (window.scrollY < max - 2) window.scrollBy({ top: step, behavior });
+        else if (spineIndex < book.spine.length - 1) goToChapter(spineIndex + 1);
+      } else {
+        if (window.scrollY > 2) window.scrollBy({ top: -step, behavior });
+        else if (spineIndex > 0) goToChapter(spineIndex - 1, { end: true });
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [spineIndex, goToChapter]);
 
   function onContentClick(e: React.MouseEvent) {
     const sel = window.getSelection();
@@ -299,16 +359,22 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
 
   return (
     <div className={`min-h-screen ${panelOpen ? 'lg:pr-[400px]' : ''}`}>
-      <header className="fixed inset-x-0 top-0 z-40 flex h-12 items-center gap-2 border-b border-line bg-bg/95 px-3 backdrop-blur">
+      <header className="fixed inset-x-0 top-0 z-40 flex h-12 items-center gap-1 border-b border-line bg-bg/95 px-2 whitespace-nowrap backdrop-blur sm:gap-2 sm:px-3">
         <a href={href({ name: 'library' })} className="rounded px-2 py-1 text-sm hover:bg-soft" aria-label="Kembali ke rak buku">
-          ← Rak
+          ←<span className="hidden sm:inline"> Rak</span>
         </a>
-        <button type="button" onClick={() => setTocOpen((o) => !o)} className="rounded px-2 py-1 text-sm hover:bg-soft">
-          Daftar isi
+        <button type="button" onClick={() => setTocOpen((o) => !o)} className="rounded px-2 py-1 text-sm hover:bg-soft" aria-label="Daftar isi">
+          <span className="sm:hidden">Isi</span>
+          <span className="hidden sm:inline">Daftar isi</span>
         </button>
         <p className="min-w-0 flex-1 truncate text-center text-sm font-medium" title={book?.title}>
-          {book?.title}
-          {spineLen > 0 && spineIndex !== null && <span className="ml-2 text-xs text-muted">bagian {spineIndex + 1}/{spineLen}</span>}
+          <span className="hidden sm:inline">{book?.title}</span>
+          {spineLen > 0 && spineIndex !== null && (
+            <span className="text-xs text-muted sm:ml-2">
+              <span className="hidden sm:inline">bagian </span>
+              {spineIndex + 1}/{spineLen}
+            </span>
+          )}
         </p>
         <button type="button" onClick={() => void updateSettings({ fontSize: Math.max(14, settings.fontSize - 1) })} className="rounded px-2 py-1 text-sm hover:bg-soft" aria-label="Perkecil huruf">
           A−
@@ -319,10 +385,13 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
         <button
           type="button"
           onClick={() => void updateSettings({ highlightNew: !settings.highlightNew })}
-          className="rounded px-2 py-1 text-sm hover:bg-soft"
+          className="flex items-center gap-1.5 rounded px-2 py-1 text-sm hover:bg-soft"
           title="Tampilkan/sembunyikan warna kata baru"
+          aria-label="Warna kata baru"
+          aria-pressed={settings.highlightNew}
         >
-          {settings.highlightNew ? 'Warna: on' : 'Warna: off'}
+          <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${settings.highlightNew ? 'bg-[var(--new-bg)] ring-1 ring-muted/50' : 'border border-muted'}`} />
+          <span className="hidden sm:inline">Warna</span>
         </button>
       </header>
 
@@ -340,7 +409,8 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
         </nav>
       )}
 
-      <main className="mx-auto max-w-2xl px-5 pt-20 pb-24">
+      {/* On phones the sheet covers the lower half: extra room lets the last lines scroll above it. */}
+      <main className={`mx-auto max-w-2xl px-5 pt-20 pb-24 ${panelOpen ? 'max-sm:pb-[60dvh]' : ''}`}>
         {!highlightSupported() && <p className="mb-4 rounded border border-line p-2 text-sm text-muted">Browser ini tidak mendukung pewarnaan kata. Gunakan Chrome atau Edge versi terbaru.</p>}
         {chapterError && (
           <p role="alert" className="mb-4 rounded border border-red-300 p-3 text-sm text-red-700">
@@ -369,6 +439,9 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
             <button type="button" disabled={spineIndex >= spineLen - 1} onClick={() => goToChapter(spineIndex + 1)} className="rounded border border-line px-3 py-2 text-sm hover:bg-soft">
               Berikutnya →
             </button>
+            <p className="hidden w-full text-center text-xs text-muted sm:block">
+              Tekan <kbd className="rounded border border-line px-1">←</kbd> <kbd className="rounded border border-line px-1">→</kbd> untuk pindah halaman
+            </p>
           </div>
         )}
       </main>
