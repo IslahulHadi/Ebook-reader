@@ -8,12 +8,12 @@ import { loadChapter } from '../epub/chapter';
 import type { Archive } from '../epub/archive';
 import { isLearnableToken } from '../text/normalize';
 import { PhraseIndex } from '../text/phrases';
-import { sentenceSpans } from '../text/sentences';
+import { sentenceAt, sentenceSpans } from '../text/sentences';
 import { href } from '../app/router';
 import { BlockIndex } from './blockIndex';
 import { Highlighter, highlightSupported } from './highlighter';
 import { wordAtPoint } from './hitTest';
-import { readSelection } from './selection';
+import { readSelection, selectedWord } from './selection';
 import { selectionTarget, wordTarget, type LookupTarget } from './target';
 import { VocabSnapshot } from './vocab';
 import { LookupPanel } from './LookupPanel';
@@ -26,6 +26,15 @@ interface PendingScroll {
   fragment?: string;
   /** Open at the end of the part (going back with the left arrow). */
   end?: boolean;
+  /** Coming back to the book: show where the reader stopped. */
+  resume?: { percent: number };
+}
+
+/** Where the reader stopped last time, shown for a moment after coming back. */
+interface ResumeMark {
+  top: number;
+  height: number;
+  percent: number;
 }
 
 /** Phones show the lookup panel as a sheet over the lower half of the screen. */
@@ -57,8 +66,14 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
   const [tocOpen, setTocOpen] = useState(false);
   const [undo, setUndo] = useState<{ keys: string[]; count: number } | null>(null);
   const [chapterVersion, setChapterVersion] = useState(0);
+  const [resumeMark, setResumeMark] = useState<ResumeMark | null>(null);
 
   const contentRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  /** The position restored on opening; saved unchanged until the reader scrolls (see the save effect). */
+  const restoredAt = useRef<{ y: number; blockIndex: number; charOffset: number } | null>(null);
+  /** How the last press on the text was made: "mouse", "touch" or "pen". */
+  const lastPointer = useRef("mouse");
   const indexRef = useRef<BlockIndex | null>(null);
   const highlighterRef = useRef<Highlighter | null>(null);
   const pendingScroll = useRef<PendingScroll | null>(null);
@@ -80,7 +95,9 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
         const p = await db.progress.get(bookId);
         await db.books.update(bookId, { lastOpenedAt: Date.now() });
         if (cancelled) return;
-        pendingScroll.current = p ? { blockIndex: p.blockIndex, charOffset: p.charOffset } : null;
+        // At the very start of the book there is nothing to point out.
+        const resumed = p && (p.spineIndex > 0 || p.blockIndex > 0 || p.charOffset > 0);
+        pendingScroll.current = p ? { blockIndex: p.blockIndex, charOffset: p.charOffset, resume: resumed ? { percent: p.percent } : undefined } : null;
         setArchive(a);
         setSpineIndex(p?.spineIndex ?? 0);
       } catch (e) {
@@ -102,6 +119,8 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
     let blobUrls: string[] = [];
     setChapterError('');
     setTarget(null);
+    setResumeMark(null);
+    restoredAt.current = null;
     try {
       const chapter = loadChapter(archive, item.href);
       blobUrls = chapter.blobUrls;
@@ -137,6 +156,23 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
       }
       if (pending?.blockIndex !== undefined) {
         const block = index.blocks[Math.min(pending.blockIndex, index.blocks.length - 1)];
+        if (block && pending.resume) {
+          // Coming back: put the sentence where the reader stopped at the top and mark it.
+          const span = sentenceAt(block.text, Math.min(pending.charOffset ?? 0, Math.max(0, block.text.length - 1)));
+          const range = block.text ? index.liveRange(block, span.start, span.end) : null;
+          const rects = range ? Array.from(range.getClientRects()) : [];
+          const top = (rects[0]?.top ?? block.el.getBoundingClientRect().top) + window.scrollY - TOOLBAR_HEIGHT - 8;
+          window.scrollTo({ top: Math.max(0, top) });
+          restoredAt.current = { y: window.scrollY, blockIndex: block.index, charOffset: pending.charOffset ?? 0 };
+          const main = mainRef.current?.getBoundingClientRect();
+          if (range && rects.length && main) {
+            const first = range.getClientRects()[0];
+            const last = range.getClientRects()[rects.length - 1];
+            if (highlightSupported()) CSS.highlights.set('last-read', new Highlight(range));
+            setResumeMark({ top: first.top - main.top, height: last.bottom - first.top, percent: pending.resume.percent });
+          }
+          return;
+        }
         if (block) {
           const r = pending.charOffset ? index.liveRange(block, pending.charOffset, Math.min(block.text.length, pending.charOffset + 1)) : null;
           const top = (r?.getBoundingClientRect().top ?? block.el.getBoundingClientRect().top) + window.scrollY - TOOLBAR_HEIGHT - 8;
@@ -150,6 +186,7 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
     return () => {
       highlighterRef.current?.destroy();
       highlighterRef.current = null;
+      if (highlightSupported()) CSS.highlights.delete('last-read');
       indexRef.current = null;
       blobUrls.forEach((u) => URL.revokeObjectURL(u));
     };
@@ -182,6 +219,59 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
     window.scrollBy({ top: rect.top - wanted, behavior: 'smooth' });
   }, [target]);
 
+  // The "you stopped here" mark goes away after a while, once the reader has moved on, or when they tap a word.
+  useEffect(() => {
+    if (!resumeMark) return;
+    const startY = window.scrollY;
+    const clear = () => setResumeMark(null);
+    const onScroll = () => {
+      if (Math.abs(window.scrollY - startY) > window.innerHeight * 0.8) clear();
+    };
+    const timer = window.setTimeout(clear, 12_000);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('scroll', onScroll);
+      if (highlightSupported()) CSS.highlights.delete('last-read');
+    };
+  }, [resumeMark]);
+
+  useEffect(() => {
+    if (target) setResumeMark(null);
+  }, [target]);
+
+  // Phones and tablets: a long press selects text and no mouseup follows, so read the selection once
+  // the reader stops moving its handles. One word opens the word, several words the phrase or sentence.
+  useEffect(() => {
+    let timer = 0;
+    let last = '';
+    function onSelectionChange() {
+      if (lastPointer.current === 'mouse') return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const index = indexRef.current;
+        const sel = window.getSelection();
+        if (!index || !sel || sel.isCollapsed || !contentRef.current?.contains(sel.anchorNode)) {
+          last = '';
+          return;
+        }
+        const phrase = readSelection(index, sel);
+        const word = phrase ? null : selectedWord(index, sel);
+        const next = phrase ? selectionTarget(index, vocabRef.current, phrase) : word ? wordTarget(index, vocabRef.current, word) : null;
+        if (!next) return;
+        const id = `${next.blockIndex}:${next.start}:${next.end}`;
+        if (id === last) return;
+        last = id;
+        setTarget(next);
+      }, 450);
+    }
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   // Save the reading position (block + character offset at the top of the screen).
   useEffect(() => {
     if (!bookReady || spineIndex === null) return;
@@ -196,7 +286,14 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
       let charOffset = 0;
       const caret = document.caretPositionFromPoint?.(rect.left + 4, TOOLBAR_HEIGHT + 12);
       const loc = caret ? index.locate(caret.offsetNode, caret.offset) : null;
-      if (loc) {
+      const restored = restoredAt.current;
+      if (restored && Math.abs(window.scrollY - restored.y) < 4) {
+        // Not moved since coming back: keep the saved spot. Reading it again from the screen would give the
+        // start of the line, which may belong to the sentence before, and the spot would creep back each visit.
+        blockIndex = restored.blockIndex;
+        charOffset = restored.charOffset;
+      } else if (loc) {
+        restoredAt.current = null;
         blockIndex = loc.block.index;
         charOffset = loc.offset;
       } else {
@@ -410,7 +507,15 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
       )}
 
       {/* On phones the sheet covers the lower half: extra room lets the last lines scroll above it. */}
-      <main className={`mx-auto max-w-2xl px-5 pt-20 pb-24 ${panelOpen ? 'max-sm:pb-[60dvh]' : ''}`}>
+      <main ref={mainRef} className={`relative mx-auto max-w-2xl px-5 pt-20 pb-24 ${panelOpen ? 'max-sm:pb-[60dvh]' : ''}`}>
+        {resumeMark && (
+          <div
+            aria-hidden="true"
+            data-testid="resume-mark"
+            className="resume-mark pointer-events-none absolute left-1.5 w-1 rounded-full bg-brand sm:-left-3"
+            style={{ top: resumeMark.top, height: resumeMark.height }}
+          />
+        )}
         {!highlightSupported() && <p className="mb-4 rounded border border-line p-2 text-sm text-muted">Browser ini tidak mendukung pewarnaan kata. Gunakan Chrome atau Edge versi terbaru.</p>}
         {chapterError && (
           <p role="alert" className="mb-4 rounded border border-red-300 p-3 text-sm text-red-700">
@@ -425,6 +530,9 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
           style={{ fontSize: `${settings.fontSize}px`, lineHeight: settings.lineHeight }}
           onClick={onContentClick}
           onMouseUp={onContentMouseUp}
+          onPointerDown={(e) => {
+            lastPointer.current = e.pointerType;
+          }}
         />
         {!archive && !error && <p className="text-muted">Membuka buku…</p>}
 
@@ -445,6 +553,25 @@ export function ReaderScreen({ bookId }: { bookId: string }) {
           </div>
         )}
       </main>
+
+      {resumeMark && !undo && (
+        <div
+          role="status"
+          data-testid="resume-note"
+          className="fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-sm text-ink-fg shadow-lg"
+        >
+          <span aria-hidden="true" className="h-8 w-1 shrink-0 rounded-full bg-brand" />
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">Terakhir kamu baca di sini</span>
+            <span className="block text-xs opacity-75">
+              Bagian {(spineIndex ?? 0) + 1} dari {spineLen} · {Math.round(resumeMark.percent * 100)}% buku
+            </span>
+          </span>
+          <button type="button" onClick={() => setResumeMark(null)} className="rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-current/40 hover:opacity-80">
+            Oke
+          </button>
+        </div>
+      )}
 
       {undo && (
         <div role="status" className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-panel px-4 py-2 text-sm shadow-lg">

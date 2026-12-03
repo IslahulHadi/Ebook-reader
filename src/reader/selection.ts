@@ -1,5 +1,6 @@
 import { sentenceAt } from '../text/sentences';
 import type { Block, BlockIndex } from './blockIndex';
+import type { WordHit } from './hitTest';
 
 export const MAX_PHRASE_WORDS = 6;
 export const MAX_PASSAGE_CHARS = 1000;
@@ -49,6 +50,25 @@ export function readSelection(index: BlockIndex, sel: Selection | null): TextSel
   if (inside.length === 1) return null; // a single word is handled by the click
   const clippedEnd = Math.min(end, start + MAX_PASSAGE_CHARS);
   return { kind: 'passage', block, start, end: clippedEnd, fromToken: first.i, toToken: last.i, text: block.text.slice(start, clippedEnd).trim() || text };
+}
+
+/**
+ * A selection of exactly one word, as a word hit. Phones select a word with a long press,
+ * and no click follows, so the word is looked up from the selection instead.
+ */
+export function selectedWord(index: BlockIndex, sel: Selection | null): WordHit | null {
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  const a = index.locate(range.startContainer, range.startOffset);
+  const b = index.locate(range.endContainer, range.endOffset);
+  if (!a || !b || a.block !== b.block) return null;
+  const inside = index
+    .tokens(a.block)
+    .map((t, i) => ({ t, i }))
+    .filter(({ t }) => t.end > a.offset && t.start < b.offset);
+  if (inside.length !== 1) return null;
+  const { t, i } = inside[0];
+  return { block: a.block, tokenIndex: i, start: t.start, end: t.end, sentence: sentenceAt(a.block.text, t.start) };
 }
 
 function firstTextIn(index: BlockIndex, node: Node, offset: number) {

@@ -231,3 +231,19 @@ button:disabled {
     transform: translateY(100%);
   }
 }
+
+/* Where the reader stopped last time, shown for a moment after coming back to a book. */
+::highlight(last-read) {
+  background-color: var(--brand-soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .resume-mark {
+    animation: resume-in 0.5s ease-out;
+  }
+}
+@keyframes resume-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.3);
+  }
+}

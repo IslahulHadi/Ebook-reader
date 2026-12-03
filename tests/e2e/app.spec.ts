@@ -290,6 +290,89 @@ test('on a phone the word panel opens over the lower half and can be pulled up',
   expect(h.errors.filter((e) => !e.includes("404"))).toEqual([]);
 });
 
+test('on a phone a long-press selection looks up the word or the phrase', async ({ page }, info) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const h = await setup(page);
+  const file = info.outputPath('touch.epub');
+  await writeFile(file, buildEpub({ title: 'Touch', chapters: SAMPLE_CHAPTERS }));
+  await importBook(page, file);
+
+  // What a phone does: a touch press, then the browser selects text (no mouseup reaches the page).
+  const touchSelect = (text: string) =>
+    page.evaluate((t) => {
+      const root = document.querySelector('[data-testid="book-content"]')!;
+      root.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+        const i = n.data.indexOf(t);
+        if (i < 0) continue;
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + t.length);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(r);
+        return;
+      }
+      throw new Error(`not found: ${t}`);
+    }, text);
+
+  await touchSelect('station');
+  await expect(page.getByTestId('lookup-surface')).toHaveText('station');
+  await expect(page.getByTestId('lookup-panel')).toContainText('Kata');
+
+  await touchSelect('gave up');
+  await expect(page.getByTestId('lookup-surface')).toHaveText('gave up');
+  await expect(page.getByTestId('lookup-panel')).toContainText('Kata dasar: give up');
+  expect(h.errors.filter((e) => !e.includes('404'))).toEqual([]);
+});
+
+test('coming back to a book shows where you stopped reading', async ({ page }, info) => {
+  const h = await setup(page);
+  const long = Array.from({ length: 120 }, (_, i) => `<p>Paragraph ${i}: the old man walked along the river. He thought about his life for a while.</p>`).join('');
+  const file = info.outputPath('resume.epub');
+  await writeFile(file, buildEpub({ title: 'Resume Book', chapters: [{ id: 'c1', title: 'One', body: long }] }));
+  await importBook(page, file);
+
+  // A book opened for the first time has nothing to point out.
+  await expect(page.getByTestId('resume-note')).toHaveCount(0);
+
+  await page.mouse.wheel(0, 2500);
+  await page.waitForTimeout(900);
+  const stoppedAt = () =>
+    page.evaluate(() => {
+      const set = CSS.highlights.get('last-read');
+      const r = set && [...set][0];
+      if (!r) return null;
+      const range = document.createRange();
+      range.setStart(r.startContainer, r.startOffset);
+      range.setEnd(r.endContainer, r.endOffset);
+      return { text: range.toString(), top: Math.round(range.getBoundingClientRect().top) };
+    });
+
+  await page.reload();
+  await expect(page.getByTestId('resume-note')).toContainText('Terakhir kamu baca di si');
+  await expect(page.getByTestId('resume-note')).toContainText('Bagian 1 dari 1');
+  await expect(page.getByTestId('resume-mark')).toBeVisible();
+  const first = await stoppedAt();
+  expect(first?.text).toMatch(/^(Paragraph \d+: the old man walked along the river\.|He thought about his life for a while\.)$/);
+  // The sentence is at the top of the screen, just below the toolbar.
+  expect(first!.top).toBeGreaterThanOrEqual(48);
+  expect(first!.top).toBeLessThan(120);
+
+  // Coming back again without reading on points at the same sentence: the spot does not creep back.
+  await page.waitForTimeout(1200);
+  await page.reload();
+  await expect(page.getByTestId('resume-note')).toBeVisible();
+  expect((await stoppedAt())?.text).toBe(first?.text);
+
+  // "Oke" puts the mark away.
+  await page.getByRole('button', { name: 'Oke' }).click();
+  await expect(page.getByTestId('resume-note')).toHaveCount(0);
+  await expect(page.getByTestId('resume-mark')).toHaveCount(0);
+  expect(await stoppedAt()).toBeNull();
+  expect(h.errors).toEqual([]);
+});
+
 test('a hostile book cannot run code or reach the network', async ({ page }, info) => {
   const h = await setup(page);
   const file = info.outputPath('hostile.epub');
